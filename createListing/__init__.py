@@ -2,6 +2,7 @@ import azure.functions as func
 import logging
 import json
 import requests
+import re
 
 MONDAY_API_URL = "https://api.monday.com/v2"
 MONDAY_API_KEY = "eyJhbGciOiJIUzI1NiJ9.eyJ0aWQiOjQwNDQwNjI3MywiYWFpIjoxMSwidWlkIjo2NTMxMzU2MCwiaWFkIjoiMjAyNC0wOC0zMFQxODoyMzozMS4wMDBaIiwicGVyIjoibWU6d3JpdGUiLCJhY3RpZCI6MjUxMzkxNDksInJnbiI6ImV1YzEifQ.qyU9j29vOkMrXdb2_ymf-7rbV7yIeL17tFuMUr0yteA"
@@ -31,6 +32,7 @@ def obtener_acceso_hostaway():
         raise
 
 def crear_listing(nombreApartamento, direccion):
+    external_listing_name = re.sub(r"^[A-Za-z](\d+)-[GC]\s*", r"\1 ", nombreApartamento).strip()
     logging.info(f"Creando listing con nombre: {nombreApartamento} y dirección: {direccion}")
     obtener_acceso_hostaway()
     endpoint = "https://api.hostaway.com/v1/listings"
@@ -40,92 +42,76 @@ def crear_listing(nombreApartamento, direccion):
     }
 
     data = {
-        "propertyTypeId": 1,
+        "propertyTypeId": 2,
         "name": nombreApartamento,
-        "externalListingName": nombreApartamento,
+        "externalListingName": external_listing_name,
         "internalListingName": nombreApartamento,
-        "description": "In a classic Bremerhaven house we rent out our apartment which has a living room, bed room and is close to all the restaurants and nightlife.",
-        "houseRules": "Additional rules",
-        "keyPickup": "Key pickup",
-        "specialInstruction": "Any special instruction",
-        "doorSecurityCode": "ddff8",
-        "country": "Germany",
-        "countryCode": "DE",
-        "state": "Bremen",
-        "city": "Bremerhaven",
-        "street": "Schulstraße 7",
+        "description": "OJO! PENDIENTE\n\nServicios incluidos (Máximo 1 cambio):\n- Toallas: cambio tras 4 días.\n- Ropa de cama: cambio tras 7 días.\n\nServicios opcionales:\n- Cuna/Cuna: sujeta a suplemento",  # ajusta si lo traes de Monday
+        # Fijos según tu plantilla
+        "houseRules": "-Horario de check in: Todos los días de 16 a 20 horas \n\n-Horario de check out: 11 de la mañana \n\n-Restricciones: No se aceptan grupos de jóvenes menores de 26 años",
+        "specialInstruction": "OJO! PENDIENTE",
+        "doorSecurityCode": "",
+        "country": "Spain",
+        "countryCode": "ES",
+        "state": "Cantabria",
+        "city": "Isla",                 #  edes sobreescribir más adelante si lo traes de Monday
+        "street": "",                   # opcional: parsear de 'direccion'
         "address": direccion,
         "publicAddress": direccion,
         "zipcode": "39195",
-        "price": 900,
-        "starRating": 5,
-        "weeklyDiscount": 7,
-        "monthlyDiscount": 18,
-        "propertyRentTax": 12,
-        "guestPerPersonPerNightTax": 10,
-        "guestStayTax": 0,
-        "guestNightlyTax": 0,
-        "guestBathroomsNumber": 2,
+
+        "price": 1000,                  # default; cámbialo si lo lees de Monday
+
+        "weeklyDiscount": 0.93,
+        "monthlyDiscount": 0.82,
         "refundableDamageDeposit": 150,
-        "personCapacity": 6,
-        "maxChildrenAllowed": None,
-        "maxInfantsAllowed": None,
-        "maxPetsAllowed": 1,
-        "lat": 53.5403,
-        "lng": 8.58936,
+        "isDepositStayCollected": 1,
+        # Defaults operativos (puedes moverlos a overrides más adelante)
+        "personCapacity": 5,
+        "lat": 43.4957211,
+        "lng": -3.5484009,
         "checkInTimeStart": 16,
         "checkInTimeEnd": 20,
         "checkOutTime": 11,
-        "cancellationPolicy": "flexible",
-        "squareMeters": 10,
+        "cancellationPolicy": "strict",
+        "squareMeters": 70,
         "roomType": "entire_home",
-        "bathroomType": "shared",
-        "bedroomsNumber": 1,
-        "bedsNumber": 1,
-        "bedType": "real_bed",
-        "bathroomsNumber": 1,
-        "minNights": 50,
-        "maxNights": 900,
-        "guestsIncluded": 4,
+        "bathroomType": "private",
+        "bedroomsNumber": 2,
+        "bedsNumber": 4,
+        "bathroomsNumber": 2,
+        "minNights": 1,
+        "maxNights": 1000,
+        "guestsIncluded": 1,
         "cleaningFee": 0,
         "priceForExtraPerson": 0,
         "instantBookable": 1,
-        "instantBookableLeadTime": 1,
         "allowSameDayBooking": 1,
         "sameDayBookingLeadTime": 12,
-        "contactName": "Apartamentos Cantabria",
+        # Textos canal (los dejo fuera; añade si los tienes)
+        # "airbnbName": "",
+        # "airbnbSummary": "",
+        # "airbnbSpace": "",
+        # Contacto (fijo según tu listing)
+        "contactName": "Apartamentos Cantabria S.L",
         "contactSurName": "",
-        "contactPhone1": "+34942679435",
-        "contactPhone2": "",
-        "contactLanguage": "contactLanguage",
-        "contactEmail": "contactEmail@mail.com",
-        "contactAddress": "contactAddress",
-        "language": "ES",
+        "contactPhone1": "+34 942 679 435",
+        "contactPhone2": None,
+        "contactLanguage": "Spanish",
+        "contactEmail": "reservas@apartamentoscantabria.net",
+        "contactAddress": "AVENIDA JUAN HORMAECHEA 58. 39195 ISLA (CANTABRIA)",
+        "language": "es",
         "currencyCode": "EUR",
-        "timeZoneName": "Europe/Berlin",
-        "wifiUsername": "",
-        "wifiPassword": "",
-        "cleannessStatus": None,
-        "cleaningInstruction": None,
-        "cleannessStatusUpdatedOn": None,
-        "homeawayPropertyName": "Beautiful and cozy apartment close to city center",
-        "homeawayPropertyHeadline": "Beautiful and cozy apartment close to city center with a living room and bed room",
-        "homeawayPropertyDescription": "In a classic Bdremerhaven house we rent out our apartment which has a living room, bed room and is close to all the restaurants and nightlife.",
-        "bookingcomPropertyName": "Beautiful and cozy apartment close to city center",
-        "bookingcomPropertyRoomName": "Apartment",
-        "bookingcomPropertyDescription": "In a classic Bremerhaven house we rent out our apartment which has a living room, bed room and is close to all the restaurants and nightlife.",
-        "airbnbName": "Beautiful and cozy apartment close to city center",
-        "airbnbSummary": "In a classic Bremerhaven house we rent out our apartment which has a living room, bed room and is close to all the restaurants and nightlife.",
-        "invoicingContactName": "Alojamientos Arena",
-        "invoicingContactSurName": "",
-        "invoicingContactPhone1": "+34942679435",
-        "invoicingContactPhone2": "",
-        "invoicingContactLanguage": "es",
-        "invoicingContactEmail": "facturas@apartamentoscantabria.net",
-        "invoicingContactAddress": "Avd Juan Hormaechea 58",
-        "invoicingContactCity": "Isla",
-        "invoicingContactZipcode": "39195",
-        "invoicingContactCountry": "ES"
+        "timeZoneName": "Europe/Madrid",
+        "wifiUsername": None,
+        "wifiPassword": None,
+        "propertyLicenseNumber": None,
+        "propertyLicenseIssueDate": None,
+        "airbnbPetFeeAmount": 35,
+        "listingAmenities": [],
+        "listingBedTypes": [],
+        "listingImages": [],
+        "listingTags": []
     }
 
     try:
@@ -145,7 +131,7 @@ def main(req: func.HttpRequest) -> func.HttpResponse:
     logging.info('Inicio de ejecución de función HTTP.')
 
     try:
-        req_body = req.get_json()
+        req_body = req.get_json(    )
         logging.info("JSON recibido correctamente.")
     except Exception as e:
         logging.error("Error al parsear JSON de entrada.")
