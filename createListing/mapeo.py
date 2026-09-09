@@ -534,6 +534,16 @@ def construir_payload(ficha, listings=None):
         "Nombres comerciales de Airbnb, Booking.com y Vrbo: hay que escribirlos"
     )
 
+    # El recargo de Booking.com se configura por apartamento en la interfaz de
+    # Hostaway, pero su API no lo expone: no esta entre los 145 campos del
+    # listing, ni aparece con ningun flag de include, ni hay endpoint que lo
+    # sirva. Los unicos markup que se pueden escribir son los cinco de arriba.
+    # Como ese canal es el que mas reservas trae, conviene que quien revise el
+    # listing lo ponga a mano y no lo descubra tarde.
+    avisos.append(
+        "Recargo de Booking.com: ponerlo a mano en Hostaway, la API no permite escribirlo"
+    )
+
     payload["description"] = "OJO! PENDIENTE\n\n" + "\n".join(
         "- " + a for a in avisos
     ) + (
