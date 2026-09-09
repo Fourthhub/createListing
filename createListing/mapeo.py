@@ -137,6 +137,13 @@ TIPO_VIVIENDA = {
 }
 TIPO_VIVIENDA_POR_DEFECTO = 1
 
+# Booking.com exige un nombre de habitacion y lo tienen los 253 listings, asi
+# que uno nuevo saldria sin el. Solo se deduce con seguridad para los
+# apartamentos: 205 de los 208 de tipo 1 ponen "Apartment". En casas y adosados
+# el reparto esta mezclado (Holiday Home, Double Room with Park View...) y no
+# hay convencion clara, asi que ahi se deja vacio y se avisa.
+HABITACION_BOOKINGCOM = {1: "Apartment", 24: "Chalet"}
+
 # --- Amenidades ------------------------------------------------------------
 # ids del catalogo /v1/amenities de Hostaway.
 AMENIDAD_WIFI = [2, 3]        # Internet, Wireless
@@ -510,6 +517,22 @@ def construir_payload(ficha, listings=None):
     )
 
     payload.update(markups(listings))
+
+    habitacion = HABITACION_BOOKINGCOM.get(payload["propertyTypeId"])
+    if habitacion:
+        payload["bookingcomPropertyRoomName"] = habitacion
+    else:
+        avisos.append(
+            "Nombre de habitación de Booking.com: hay que ponerlo a mano "
+            "(en casas y adosados no hay un valor estándar)"
+        )
+
+    # Los nombres comerciales de cada canal (bookingcomPropertyName, airbnbName,
+    # homeawayPropertyName) no se deducen: son texto de marketing distinto del
+    # nombre del listing. Solo 31 de 253 coinciden con externalListingName.
+    avisos.append(
+        "Nombres comerciales de Airbnb, Booking.com y Vrbo: hay que escribirlos"
+    )
 
     payload["description"] = "OJO! PENDIENTE\n\n" + "\n".join(
         "- " + a for a in avisos
