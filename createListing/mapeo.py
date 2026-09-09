@@ -195,10 +195,78 @@ COL = {
     "garaje": "men__desplegable3__1",
     "cocina": "men__desplegable1__1",
     "propietario": "board_relation_mkv3wjxp",
+    # "Se ha hablado de perro? Cantidad a declarar? Alguna nota adicional"
+    "mascotas": "texto_largo__1",
 }
 
 # Columna "Pueblo" en los tableros de propietarios.
 COL_PUEBLO_PROPIETARIO = "label__1"
+
+# --- Mascotas --------------------------------------------------------------
+# Los apartamentos que admiten perro se filtran por la etiqueta 'pet', que hoy
+# llevan 151 de los 253 listings.
+ETIQUETA_MASCOTA = 74985
+MAX_MASCOTAS = 1   # los 20 listings que tienen el campo puesto valen todos 1
+
+# En Monday no hay casilla de mascotas: el dato esta dentro de la columna de
+# texto libre "Se ha hablado de perro?...", rellena en 60 de las 118 fichas.
+# Las respuestas repiten unas pocas formas ("Perros si", "Mascotas no",
+# "acepta mascota"), asi que se leen con patrones y lo que no encaje se deja sin
+# decidir en vez de suponer.
+#
+# El 'no' manda sobre el 'si'. Una ficha real dice "NO ACEPTA PERROS PORQUE ES
+# ALERGICO" y contiene las dos palabras: equivocarse hacia el si significa
+# publicar como pet-friendly una casa cuyo dueno no lo quiere.
+_MASCOTA_NO = [
+    r"no\s+(?:se\s+)?acept\w*\s+(?:a\s+)?(?:perro|mascota)",
+    r"no\s+quieren\s+(?:perro|mascota)",
+    r"\bno\s+(?:perro|mascota)\w*",
+    # "Mascotas no" es un no, pero "mascotas no se ha hablado, asi que si" es un
+    # si: ahi el 'no' va con el hablar, no con la mascota.
+    r"(?:perro|mascota)\w*[\s,:;/]*[\s,.:;/]no\b(?!\s*se\s+(?:ha\s+)?habl)",
+]
+# El si solo cuenta si la palabra afirmativa esta en la misma frase que la
+# mascota. "No se ha hablado de perros. Declarar 100%" no dice nada del perro, y
+# una ventana que cruzara el punto o el salto de linea lo leeria mal.
+# 'declarar' corta la ventana: en "no se ha hablado de perro, declarar todo si se
+# ha hablado" el si es de la cantidad a declarar y no de la mascota.
+_MASCOTA_SI = [
+    r"(?:perro|mascota)\w*(?:(?!declar)[^.\n]){0,40}\b(?:si|permit\w*)\b",
+    r"\bsi\b[^.\n]{0,20}(?:perro|mascota)",
+    r"(?:permit\w*|admit\w*)[^.\n]{0,20}(?:perro|mascota)",
+]
+
+
+def _plano(texto):
+    """Minusculas y sin acentos, conservando puntuacion y saltos de linea."""
+    texto = unicodedata.normalize("NFD", texto or "")
+    return texto.encode("ascii", "ignore").decode().lower()
+
+
+def acepta_mascotas(texto):
+    """True, False, o None si la ficha no lo dice de forma reconocible."""
+    t = _plano(texto)
+    if not t.strip():
+        return None
+
+    # Linea a linea: estas fichas son listas de una cosa por renglon, y un
+    # patron que cruzara el salto leeria "Wifi no / Aceptan mascotas" como un no.
+    lineas = t.split("\n")
+    if any(re.search(p, l) for l in lineas for p in _MASCOTA_NO):
+        return False
+
+    # 'acepta' en esta columna siempre se refiere a la mascota, nunca a lo que
+    # se declara, pero se exige que el texto hable de perros para no confundirlo
+    # con un futuro "acepta declarar el 100%".
+    if re.search(r"perro|mascota", t) and re.search(r"\bacept\w*", t):
+        return True
+    # Hay una ficha cuyo texto entero es 'Acepta'.
+    if re.fullmatch(r"\s*acepta\w*\s*[.,]?\s*", t):
+        return True
+
+    if any(re.search(p, t) for p in _MASCOTA_SI):
+        return True
+    return None
 
 CONECTORES = {"de", "del", "la", "las", "el", "los", "y", "en"}
 
@@ -478,7 +546,8 @@ def construir_payload(ficha, listings=None):
             {"customFieldId": CAMPO_DIRECCION_OFICINA, "value": oficina["direccion"]},
             {"customFieldId": CAMPO_MAPS_OFICINA, "value": oficina["maps"]},
         ]
-        payload["listingTags"] = [{"id": oficina["tag"]}]
+        # Se anade, no se asigna: la etiqueta de mascota puede estar ya puesta.
+        payload["listingTags"].append({"id": oficina["tag"]})
 
         if origen == "texto":
             avisos.append(
@@ -508,13 +577,29 @@ def construir_payload(ficha, listings=None):
         "y con ella las etiquetas correspondientes"
     )
 
-    # Con la mascota pasa parecido. En Monday hay una columna de texto libre
-    # sobre el perro, pero las respuestas son contradictorias ('No perros, pero
-    # si sale alguna reserva se hacen excepciones'), asi que no es interpretable
-    # sin equivocarse.
-    avisos.append(
-        "Tarifa de mascota (35 €): decidir si aplica; no se pone automáticamente"
-    )
+    # Mascotas. De las 60 fichas con la nota rellena se entienden 45; las otras
+    # 15 hablan de otras cosas o se contradicen ('No perros, pero si sale alguna
+    # reserva se hacen excepciones'), y esas se dejan para que las mire alguien.
+    admite = acepta_mascotas(ficha.get("mascotas"))
+    if admite:
+        payload["listingTags"].append({"id": ETIQUETA_MASCOTA})
+        payload["maxPetsAllowed"] = MAX_MASCOTAS
+        avisos.append(
+            "Admite mascotas según la ficha: puestas la etiqueta 'pet' y el "
+            "máximo de 1. Confirmar la tarifa de mascota (35 €)"
+        )
+    elif admite is False:
+        # La tarifa de Airbnb se manda a 35 en todos los listings, que es como
+        # estan los 152 que la tienen. Si la ficha dice que no hay perro, sobra.
+        avisos.append(
+            "La ficha dice que NO admite mascotas: quitar la tarifa de mascota "
+            "de Airbnb (35 €), que se pone por defecto"
+        )
+    else:
+        avisos.append(
+            "Mascotas: la nota de la ficha no lo aclara. Si el propietario "
+            "acepta, poner la etiqueta 'pet', el máximo de mascotas y la tarifa"
+        )
 
     payload.update(markups(listings))
 
