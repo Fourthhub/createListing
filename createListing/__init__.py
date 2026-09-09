@@ -1,209 +1,234 @@
 import azure.functions as func
 import logging
 import json
+import os
 import requests
-import re
+
+from .mapeo import COL, COL_PUEBLO_PROPIETARIO, construir_payload, normalizar
 
 MONDAY_API_URL = "https://api.monday.com/v2"
-MONDAY_API_KEY = "eyJhbGciOiJIUzI1NiJ9.eyJ0aWQiOjQwNDQwNjI3MywiYWFpIjoxMSwidWlkIjo2NTMxMzU2MCwiaWFkIjoiMjAyNC0wOC0zMFQxODoyMzozMS4wMDBaIiwicGVyIjoibWU6d3JpdGUiLCJhY3RpZCI6MjUxMzkxNDksInJnbiI6ImV1YzEifQ.qyU9j29vOkMrXdb2_ymf-7rbV7yIeL17tFuMUr0yteA"
-URL = "https://api.breezeway.io/"
-URL_HOSTAWAY_TOKEN = "https://api.hostaway.com/v1/accessTokens"  # Define la URL para obtener el token de Hostaway
-COMPANY_ID = 8172
-fecha_hoy = ""
-hostaway_token = "" 
+URL_HOSTAWAY = "https://api.hostaway.com/v1"
+TIMEOUT = 30
 
-def obtener_acceso_hostaway():
-    global hostaway_token
-    try:
-        logging.info("Obteniendo token de Hostaway...")
-        payload = {
-            "grant_type": "client_credentials",
-            "client_id": "81585",
-            "client_secret": "0e3c059dceb6ec1e9ec6d5c6cf4030d9c9b6e5b83d3a70d177cf66838694db5f",
-            "scope": "general"
+
+def _monday(query, variables=None):
+    """Una llamada a la API de Monday, con los errores de GraphQL comprobados.
+
+    Monday devuelve 200 con un campo 'errors' cuando la consulta falla, asi que
+    raise_for_status() por si solo no detecta nada.
+    """
+    respuesta = requests.post(
+        MONDAY_API_URL,
+        json={"query": query, "variables": variables or {}},
+        headers={
+            # La clave se lee aqui y no al importar el modulo: si faltase el
+            # ajuste, antes reventaba el worker entero al cargar y todas las
+            # peticiones morian con un error de importacion sin explicacion.
+            "Authorization": os.environ["monday_api_key"],
+            "Content-Type": "application/json",
+        },
+        timeout=TIMEOUT,
+    )
+    respuesta.raise_for_status()
+    datos = respuesta.json()
+    if datos.get("errors"):
+        raise RuntimeError("Monday devolvio errores: {}".format(datos["errors"]))
+    return datos["data"]
+
+
+def leer_ficha(pulse_id):
+    """Lee un item de FICHAS APARTAMENTOS y lo deja en un dict plano."""
+    datos = _monday(
+        """
+        query ($itemId: [ID!]) {
+            items(ids: $itemId) {
+                id
+                name
+                column_values { id text }
+            }
         }
-        headers = {'Content-type': "application/x-www-form-urlencoded", 'Cache-control': "no-cache"}
-        response = requests.post(URL_HOSTAWAY_TOKEN, data=payload, headers=headers)
-        response.raise_for_status()
-        hostaway_token = response.json()["access_token"]
-        logging.info("Token de Hostaway obtenido con éxito.")
-    except requests.RequestException as e:
-        logging.error(f"Error al obtener token de Hostaway: {str(e)}")
-        raise
+        """,
+        {"itemId": [str(pulse_id)]},
+    )
 
-def crear_listing(nombreApartamento, direccion):
-    external_listing_name = re.sub(r"^[A-Za-z](\d+)-[GC]\s*", r"\1 ", nombreApartamento).strip()
-    logging.info(f"Creando listing con nombre: {nombreApartamento} y dirección: {direccion}")
-    obtener_acceso_hostaway()
-    endpoint = "https://api.hostaway.com/v1/listings"
-    headers = {
-        "Authorization": f"Bearer {hostaway_token}",
-        "Content-Type": "application/json"
-    }
+    items = datos.get("items") or []
+    if not items:
+        raise LookupError("El item {} no existe o no es accesible".format(pulse_id))
 
-    data = {
-        "propertyTypeId": 2,
-        "name": nombreApartamento,
-        "externalListingName": external_listing_name,
-        "internalListingName": nombreApartamento,
-        "description": "OJO! PENDIENTE\n\nServicios incluidos (Máximo 1 cambio):\n- Toallas: cambio tras 4 días.\n- Ropa de cama: cambio tras 7 días.\n\nServicios opcionales:\n- Cuna/Cuna: sujeta a suplemento",  # ajusta si lo traes de Monday
-        # Fijos según tu plantilla
-        "houseRules": "-Horario de check in: Todos los días de 16 a 20 horas \n\n-Horario de check out: 11 de la mañana \n\n-Restricciones: No se aceptan grupos de jóvenes menores de 26 años",
-        "specialInstruction": "OJO! PENDIENTE",
-        "doorSecurityCode": "",
-        "country": "Spain",
-        "countryCode": "ES",
-        "state": "Cantabria",
-        "city": "Isla",                 #  edes sobreescribir más adelante si lo traes de Monday
-        "street": "",                   # opcional: parsear de 'direccion'
-        "address": direccion,
-        "publicAddress": direccion,
-        "zipcode": "39195",
+    valores = {c["id"]: (c.get("text") or "").strip() for c in items[0]["column_values"]}
+    ficha = {clave: valores.get(columna, "") for clave, columna in COL.items()}
+    ficha["item_id"] = items[0]["id"]
+    ficha["item_name"] = items[0]["name"]
 
-        "price": 1000,                  # default; cámbialo si lo lees de Monday
+    # Las casillas de Monday llegan como 'v' cuando estan marcadas.
+    for casilla in ("ascensor", "wifi", "calefaccion"):
+        ficha[casilla] = bool(ficha.get(casilla))
 
-        "weeklyDiscount": 0.93,
-        "monthlyDiscount": 0.82,
-        "refundableDamageDeposit": 150,
-        "isDepositStayCollected": 1,
-        # Defaults operativos (puedes moverlos a overrides más adelante)
-        "personCapacity": 5,
-        "lat": 43.4957211,
-        "lng": -3.5484009,
-        "checkInTimeStart": 16,
-        "checkInTimeEnd": 20,
-        "checkOutTime": 11,
-        "cancellationPolicy": "strict",
-        "squareMeters": 70,
-        "roomType": "entire_home",
-        "bathroomType": "private",
-        "bedroomsNumber": 2,
-        "bedsNumber": 4,
-        "bathroomsNumber": 2,
-        "minNights": 1,
-        "maxNights": 1000,
-        "guestsIncluded": 1,
-        "cleaningFee": 0,
-        "priceForExtraPerson": 0,
-        "instantBookable": 1,
-        "allowSameDayBooking": 1,
-        "sameDayBookingLeadTime": 12,
-        # Textos canal (los dejo fuera; añade si los tienes)
-        # "airbnbName": "",
-        # "airbnbSummary": "",
-        # "airbnbSpace": "",
-        # Contacto (fijo según tu listing)
-        "contactName": "Apartamentos Cantabria S.L",
-        "contactSurName": "",
-        "contactPhone1": "+34 942 679 435",
-        "contactPhone2": None,
-        "contactLanguage": "Spanish",
-        "contactEmail": "reservas@apartamentoscantabria.net",
-        "contactAddress": "AVENIDA JUAN HORMAECHEA 58. 39195 ISLA (CANTABRIA)",
-        "language": "es",
-        "currencyCode": "EUR",
-        "timeZoneName": "Europe/Madrid",
-        "wifiUsername": None,
-        "wifiPassword": None,
-        "propertyLicenseNumber": None,
-        "propertyLicenseIssueDate": None,
-        "airbnbPetFeeAmount": 35,
-        "listingAmenities": [],
-        "listingBedTypes": [],
-        "listingImages": [],
-        "listingTags": []
-    }
+    ficha["pueblo"] = pueblo_del_propietario(valores.get(COL["propietario"], ""))
+    return ficha
+
+
+def pueblo_del_propietario(propietarios):
+    """Localidad tomada del propietario enlazado, si lo hay.
+
+    El tablero de propietarios tiene la columna 'Pueblo' rellena en los 407
+    items, o sea al 100%. El problema es el enlace: hoy la relacion PROPIETARIO
+    esta vacia en las 118 fichas, asi que esto no devuelve nada. En cuanto se
+    empiecen a enlazar, la localidad se resuelve sola sin tocar codigo.
+    """
+    nombres = [n.strip() for n in (propietarios or "").split(",") if n.strip()]
+    if not nombres:
+        return None
 
     try:
-        response = requests.post(endpoint, headers=headers, data=json.dumps(data))
-        logging.info(f"Respuesta Hostaway status: {response.status_code}")
-        if response.status_code == 201:
-            logging.info("Listing creado exitosamente.")
-            return response.json()
-        else:
-            logging.error(f"Error al crear listing: {response.status_code} - {response.text}")
-            return {"error": response.text}
-    except Exception as e:
-        logging.error(f"Excepción al llamar a Hostaway: {str(e)}")
-        return {"error": "Fallo en la llamada a Hostaway"}
-
-def main(req: func.HttpRequest) -> func.HttpResponse:
-    logging.info('Inicio de ejecución de función HTTP.')
-
-    try:
-        req_body = req.get_json(    )
-        logging.info("JSON recibido correctamente.")
-    except Exception as e:
-        logging.error("Error al parsear JSON de entrada.")
-        return func.HttpResponse("Body inválido", status_code=400)
-
-    if "challenge" in req_body:
-        logging.info("Challenge recibido desde webhook, devolviendo challenge.")
-        return func.HttpResponse(json.dumps(req_body), mimetype="application/json")
-
-    try:
-        pulse_id = int(req_body["event"]["pulseId"])
-        logging.info(f"pulseId recibido: {pulse_id}")
-    except (KeyError, ValueError):
-        logging.error("pulseId inválido o ausente.")
-        return func.HttpResponse("pulseId inválido", status_code=400)
-
-    headers = {
-        "Authorization": MONDAY_API_KEY,
-        "Content-Type": "application/json"
-    }
-
-    query = {
-        "query": """
-            query ($itemId: [ID!]) {
-                items(ids: $itemId) {
-                    name
-                    column_values {
-                        id
-                        text
-                        column {
-                            id
-                            title
-                        }
-                        value
-                    }
+        datos = _monday(
+            """
+            query ($nombre: CompareValue!) {
+                items_page_by_column_values(
+                    board_id: 5073526855,
+                    columns: [{column_id: "name", column_values: [$nombre]}],
+                    limit: 1
+                ) {
+                    items { column_values(ids: ["%s"]) { text } }
                 }
             }
-        """,
-        "variables": {
-            "itemId": pulse_id
-        }
-    }
+            """ % COL_PUEBLO_PROPIETARIO,
+            {"nombre": nombres[0]},
+        )
+        items = datos["items_page_by_column_values"]["items"]
+        if items and items[0]["column_values"]:
+            return items[0]["column_values"][0].get("text") or None
+    except Exception as e:
+        # No es motivo para abortar el alta: sin pueblo el listing se crea
+        # igual, marcado como pendiente de completar.
+        logging.warning("No se pudo leer el pueblo del propietario: %s", e)
+
+    return None
+
+
+def token_hostaway():
+    respuesta = requests.post(
+        URL_HOSTAWAY + "/accessTokens",
+        data={
+            "grant_type": "client_credentials",
+            "client_id": os.environ["hostaway_client_id"],
+            "client_secret": os.environ["hostaway_client_secret"],
+            "scope": "general",
+        },
+        headers={"Content-type": "application/x-www-form-urlencoded", "Cache-control": "no-cache"},
+        timeout=TIMEOUT,
+    )
+    respuesta.raise_for_status()
+    return respuesta.json()["access_token"]
+
+
+def catalogo(token):
+    """Todos los listings de la cuenta. Sirve para dos cosas a la vez."""
+    respuesta = requests.get(
+        URL_HOSTAWAY + "/listings",
+        headers={"Authorization": "Bearer {}".format(token)},
+        params={"limit": 500},
+        timeout=TIMEOUT,
+    )
+    respuesta.raise_for_status()
+    return respuesta.json().get("result", [])
+
+
+def listing_existente(nombre, listings):
+    """Busca un listing con ese internalListingName.
+
+    Es lo que evita duplicados: Monday reintenta el webhook cuando no recibe
+    respuesta a tiempo, y sin esta comprobacion cada reintento creaba otro
+    listing identico en Hostaway.
+    """
+    buscado = normalizar(nombre)
+    for listing in listings:
+        if normalizar(listing.get("internalListingName")) == buscado:
+            return listing
+    return None
+
+
+def crear_listing(payload, token):
+    respuesta = requests.post(
+        URL_HOSTAWAY + "/listings",
+        headers={"Authorization": "Bearer {}".format(token), "Content-Type": "application/json"},
+        data=json.dumps(payload),
+        timeout=TIMEOUT,
+    )
+    logging.info("Hostaway respondio %s", respuesta.status_code)
+
+    # Antes solo se aceptaba 201. Hostaway responde 200 en el resto de la API y
+    # la documentacion no fija el codigo del alta, asi que con 200 se daba por
+    # fallida una creacion que si habia funcionado.
+    if respuesta.status_code not in (200, 201):
+        raise RuntimeError(
+            "Hostaway rechazo el alta: {} {}".format(respuesta.status_code, respuesta.text)
+        )
+
+    cuerpo = respuesta.json()
+    if cuerpo.get("status") == "fail":
+        raise RuntimeError("Hostaway rechazo el alta: {}".format(cuerpo))
+    return cuerpo.get("result") or cuerpo
+
+
+def main(req: func.HttpRequest) -> func.HttpResponse:
+    try:
+        cuerpo = req.get_json()
+    except ValueError:
+        return func.HttpResponse("Body inválido", status_code=400)
+
+    if "challenge" in cuerpo:
+        return func.HttpResponse(json.dumps(cuerpo), mimetype="application/json")
 
     try:
-        logging.info("Lanzando query a Monday...")
-        response = requests.post(MONDAY_API_URL, json=query, headers=headers)
-        response.raise_for_status()
-        data = response.json()
-        logging.info("Respuesta de Monday recibida correctamente.")
+        pulse_id = int(cuerpo["event"]["pulseId"])
+    except (KeyError, TypeError, ValueError):
+        return func.HttpResponse("pulseId inválido", status_code=400)
 
-        column_values = data["data"]["items"][0]["column_values"]
+    logging.info("Alta de listing solicitada para el item %s", pulse_id)
 
-        nombre = None
-        direccion = None
+    try:
+        ficha = leer_ficha(pulse_id)
+    except Exception as e:
+        logging.error("No se pudo leer la ficha %s: %s", pulse_id, e)
+        return func.HttpResponse("No se pudo leer la ficha en Monday", status_code=500)
 
-        for col in column_values:
-            title = col.get("column", {}).get("title", "").strip().lower()
-            if title == "nombre del apartamento":
-                nombre = col.get("text", "").strip()
-            elif title == "direccion exacta":
-                direccion = col.get("text", "").strip()
+    if not ficha["nombre"] or not ficha["direccion"]:
+        # 34 de las 118 fichas no tienen nombre, y 25 de ellas entraron por
+        # formulario. Se devuelve 200 a proposito: es un dato que falta, no un
+        # fallo, y un 4xx haria que Monday reintentase en bucle.
+        faltan = [c for c in ("nombre", "direccion") if not ficha[c]]
+        logging.warning("Ficha %s incompleta, faltan: %s", pulse_id, faltan)
+        return func.HttpResponse(
+            json.dumps({"creado": False, "motivo": "faltan campos", "campos": faltan}),
+            mimetype="application/json",
+            status_code=200,
+        )
 
-        logging.info(f"Nombre: {nombre}, Dirección: {direccion}")
+    try:
+        token = token_hostaway()
+        listings = catalogo(token)
 
-        if not nombre or not direccion:
-            logging.warning("Faltan nombre o dirección en el item.")
-            return func.HttpResponse("Faltan nombre o dirección", status_code=400)
+        existente = listing_existente(ficha["nombre"], listings)
+        if existente:
+            logging.info("Ya existe el listing %s para '%s'", existente.get("id"), ficha["nombre"])
+            return func.HttpResponse(
+                json.dumps({"creado": False, "motivo": "ya existia", "listingId": existente.get("id")}),
+                mimetype="application/json",
+                status_code=200,
+            )
 
-        resultado = crear_listing(nombre, direccion)
-        logging.info("Proceso completo, devolviendo resultado.")
-        return func.HttpResponse(json.dumps(resultado), mimetype="application/json", status_code=200)
+        payload, avisos = construir_payload(ficha, listings)
+        resultado = crear_listing(payload, token)
+        listing_id = resultado.get("id") if isinstance(resultado, dict) else None
+        logging.info("Listing %s creado. Pendiente de revisar: %s", listing_id, avisos)
+
+        return func.HttpResponse(
+            json.dumps({"creado": True, "listingId": listing_id, "pendiente": avisos}),
+            mimetype="application/json",
+            status_code=200,
+        )
 
     except Exception as e:
-        logging.error(f"Error procesando la función: {e}")
+        logging.error("Error dando de alta el listing de la ficha %s: %s", pulse_id, e)
         return func.HttpResponse("Error interno", status_code=500)
