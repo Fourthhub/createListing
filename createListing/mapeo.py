@@ -452,9 +452,11 @@ def construir_payload(ficha, listings=None):
         "price": 1000,
         "instantBookable": 1,
         "allowSameDayBooking": 1,
-        # La documentacion de Hostaway no dice la unidad de este campo. Vale 12
-        # en los 253 listings, asi que se mantiene igual y no se toca.
-        "sameDayBookingLeadTime": 12,
+        # 4 horas de antelacion minima. Aqui se sale a proposito de lo que tiene
+        # la cuenta: los 253 listings de hoy valen 12, y los nuevos van a 4
+        # porque es la antelacion que se quiere de verdad. Los viejos se quedan
+        # como estan hasta que alguien decida cambiarlos en bloque.
+        "sameDayBookingLeadTime": 4,
         # Horas de antelacion minima para reservar. Antes no se mandaba y los
         # listings nuevos nacian sin ella. Lo tienen 218 de los 253 y 34 de los
         # 40 mas nuevos, siempre a 4.
@@ -635,13 +637,15 @@ def construir_payload(ficha, listings=None):
         "Recargo de Booking.com: ponerlo a mano en Hostaway, la API no permite escribirlo"
     )
 
-    # Con la antelacion minima pasa lo mismo. En Booking.com no es un campo del
-    # listing sino un ajuste del plan de tarifas, y la API no expone ni los
-    # planes de tarifas ni nada por canal: los cinco campos de antelacion que
-    # hay son de Airbnb, del motor de reservas y de la reserva instantanea.
+    # Con la antelacion minima queda una duda. Los dos campos que se mandan
+    # (sameDayBookingLeadTime y airbnbBookingLeadTime) van a 4 y los dos se
+    # escriben bien, pero ninguno lleva el nombre de Booking.com y la API no
+    # expone nada por canal: no hay endpoint de planes de tarifas, que es donde
+    # ese ajuste vive en la interfaz. Asi que se avisa hasta comprobarlo en una
+    # pantalla, y entonces este aviso se cae.
     avisos.append(
-        "Antelación mínima de Booking.com (4 horas): ponerla a mano en Hostaway, "
-        "la API no permite escribirla"
+        "Antelación mínima de Booking.com: comprobar que son 4 horas. Se manda 4 "
+        "por API, pero no está confirmado que ese campo sea el de ese canal"
     )
 
     payload["description"] = "OJO! PENDIENTE\n\n" + "\n".join(
