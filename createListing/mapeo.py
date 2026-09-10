@@ -451,8 +451,16 @@ def construir_payload(ficha, listings=None):
         # Convencion de la cuenta, identica en los 253 listings existentes.
         "price": 1000,
         "instantBookable": 1,
+        # Hasta que hora se puede reservar para hoy mismo. La documentacion de
+        # Hostaway no dice en que unidad va ninguno de los dos, pero en la
+        # interfaz el 12 es el corte a las 12:00 y el 4 el de las 20:00, asi que
+        # no son horas ni dias: son los codigos de cada canal. No cambiar el
+        # numero sin mirar antes lo que pone la pantalla.
         "allowSameDayBooking": 1,
         "sameDayBookingLeadTime": 12,
+        # Antes no se mandaba y los listings nuevos nacian sin corte en Airbnb.
+        # Lo tienen 218 de los 253, y 34 de los 40 mas nuevos.
+        "airbnbBookingLeadTime": 4,
         "cancellationPolicy": "strict",
         "minNights": 1,
         "maxNights": 1000,
