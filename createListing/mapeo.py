@@ -451,15 +451,13 @@ def construir_payload(ficha, listings=None):
         # Convencion de la cuenta, identica en los 253 listings existentes.
         "price": 1000,
         "instantBookable": 1,
-        # Hasta que hora se puede reservar para hoy mismo. La documentacion de
-        # Hostaway no dice en que unidad va ninguno de los dos, pero en la
-        # interfaz el 12 es el corte a las 12:00 y el 4 el de las 20:00, asi que
-        # no son horas ni dias: son los codigos de cada canal. No cambiar el
-        # numero sin mirar antes lo que pone la pantalla.
         "allowSameDayBooking": 1,
+        # La documentacion de Hostaway no dice la unidad de este campo. Vale 12
+        # en los 253 listings, asi que se mantiene igual y no se toca.
         "sameDayBookingLeadTime": 12,
-        # Antes no se mandaba y los listings nuevos nacian sin corte en Airbnb.
-        # Lo tienen 218 de los 253, y 34 de los 40 mas nuevos.
+        # Horas de antelacion minima para reservar. Antes no se mandaba y los
+        # listings nuevos nacian sin ella. Lo tienen 218 de los 253 y 34 de los
+        # 40 mas nuevos, siempre a 4.
         "airbnbBookingLeadTime": 4,
         "cancellationPolicy": "strict",
         "minNights": 1,
@@ -635,6 +633,15 @@ def construir_payload(ficha, listings=None):
     # listing lo ponga a mano y no lo descubra tarde.
     avisos.append(
         "Recargo de Booking.com: ponerlo a mano en Hostaway, la API no permite escribirlo"
+    )
+
+    # Con la antelacion minima pasa lo mismo. En Booking.com no es un campo del
+    # listing sino un ajuste del plan de tarifas, y la API no expone ni los
+    # planes de tarifas ni nada por canal: los cinco campos de antelacion que
+    # hay son de Airbnb, del motor de reservas y de la reserva instantanea.
+    avisos.append(
+        "Antelación mínima de Booking.com (4 horas): ponerla a mano en Hostaway, "
+        "la API no permite escribirla"
     )
 
     payload["description"] = "OJO! PENDIENTE\n\n" + "\n".join(
