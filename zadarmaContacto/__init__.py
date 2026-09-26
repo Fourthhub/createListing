@@ -42,6 +42,13 @@ HORAS_VENTANA = 6
 
 ESTADOS_IGNORADOS = {"cancelled", "expired", "inquiry", "declined", "inquirynotpossible"}
 
+# El nombre comercial de los listings arrastra el numero de referencia interno,
+# a veces delante y a veces detras ("Alfar - 12345" o "A12345 - Alfar"). En la
+# agenda del CRM no pinta nada: quien atiende la llamada necesita saber en que
+# apartamento esta el huesped, no el codigo.
+_REF_FINAL = re.compile(r"\s*[-–—]?\s*\d{4,5}\s*-?\s*[A-Za-z]?\s*$")
+_REF_INICIAL = re.compile(r"^\s*[A-Za-z]?\d{4,5}\s*-?\s*[A-Za-z]?\s*[-–—]?\s*")
+
 
 def normalizar_telefono(texto):
     """Deja el numero en formato internacional, o None si no hay nada util.
@@ -104,9 +111,60 @@ def reservas_nuevas(token, desde):
             if (r.get("insertedOn") or "") >= corte]
 
 
+def catalogo(token):
+    """Todos los listings, para sacar el nombre comercial del apartamento.
+
+    La reserva trae 'listingName', pero es el nombre interno. El comercial esta
+    en el listing, en 'externalListingName'.
+    """
+    respuesta = requests.get(
+        URL_HOSTAWAY + "/listings",
+        headers={"Authorization": "Bearer {}".format(token)},
+        params={"limit": 500},
+        timeout=TIMEOUT,
+    )
+    respuesta.raise_for_status()
+    return {l["id"]: l for l in respuesta.json().get("result", [])}
+
+
+def nombre_apartamento(reserva, listings):
+    original = ((listings.get(reserva.get("listingMapId")) or {}).get("externalListingName") or "").strip()
+    original = original or (reserva.get("listingName") or "")
+    limpio = _REF_INICIAL.sub("", _REF_FINAL.sub("", original).strip(" -–—")).strip(" -–—")
+    # Si al quitar la referencia no queda nada, mejor el nombre con codigo que
+    # una ficha sin apartamento.
+    return limpio or original
+
+
+def primer_nombre(reserva):
+    """Solo el nombre de pila.
+
+    No vale fiarse de 'guestFirstName' tal cual: hay canales que meten el nombre
+    entero en ese campo, y en la importacion de los 5.464 eso dejo un 4% de
+    fichas con apellido. Se corta igual en los dos casos.
+    """
+    texto = (reserva.get("guestFirstName") or "").strip() or (reserva.get("guestName") or "").strip()
+    return texto.split(" ")[0] if texto else ""
+
+
+def nombre_contacto(reserva, listings):
+    """'Juan - Alfar - 09/09/2026', el mismo formato que los 5.464 importados.
+
+    Es lo que se ve en pantalla al entrar la llamada, asi que tiene que decir
+    quien llama y en que apartamento esta sin abrir nada.
+    """
+    llegada = reserva.get("arrivalDate") or ""
+    try:
+        fecha = datetime.datetime.strptime(llegada, "%Y-%m-%d").strftime("%d/%m/%Y")
+    except ValueError:
+        fecha = llegada
+    partes = [primer_nombre(reserva), nombre_apartamento(reserva, listings), fecha]
+    return " - ".join(p for p in partes if p)
+
+
 def descripcion(reserva):
-    """Lo que se vera en la ficha del CRM cuando llame."""
-    partes = [reserva.get("listingName")]
+    """Detalle de la ficha, para cuando haga falta abrirla."""
+    partes = []
     llegada, salida = reserva.get("arrivalDate"), reserva.get("departureDate")
     if llegada and salida:
         partes.append("{} a {}".format(llegada, salida))
@@ -119,8 +177,13 @@ def main(myTimer: func.TimerRequest) -> None:
     clave = os.environ["zadarma_api_key"]
     secreto = os.environ["zadarma_api_secret"]
 
-    reservas = reservas_nuevas(token_hostaway(), desde)
+    token = token_hostaway()
+    reservas = reservas_nuevas(token, desde)
     logging.info("Zadarma: %s reservas creadas desde %s", len(reservas), desde)
+
+    # El catalogo solo se pide si hay algo que dar de alta: la mayoria de las
+    # ejecuciones no encuentran ninguna reserva nueva.
+    listings = catalogo(token) if reservas else {}
 
     creados = existentes = sin_telefono = ignoradas = 0
     fallidas = []
@@ -141,7 +204,7 @@ def main(myTimer: func.TimerRequest) -> None:
                 # que importa es que al llamar salga identificado.
                 existentes += 1
                 continue
-            nombre = (reserva.get("guestName") or "").strip() or telefono
+            nombre = nombre_contacto(reserva, listings) or telefono
             zadarma.crear_cliente(nombre, telefono, descripcion(reserva), clave, secreto)
             creados += 1
         except zadarma.YaExiste:
