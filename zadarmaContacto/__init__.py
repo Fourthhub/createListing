@@ -144,6 +144,10 @@ def main(myTimer: func.TimerRequest) -> None:
             nombre = (reserva.get("guestName") or "").strip() or telefono
             zadarma.crear_cliente(nombre, telefono, descripcion(reserva), clave, secreto)
             creados += 1
+        except zadarma.YaExiste:
+            # Zadarma no admite el mismo numero en dos fichas. Si lo rechaza por
+            # eso, el contacto esta guardado, que es todo lo que se queria.
+            existentes += 1
         except Exception as e:
             # Cada reserva va aislada: un fallo con una no puede impedir que se
             # guarden las demas. Y la ventana solapada le da otra oportunidad
