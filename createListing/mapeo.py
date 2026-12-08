@@ -197,22 +197,57 @@ COL = {
     "propietario": "board_relation_mkv3wjxp",
     # "Se ha hablado de perro? Cantidad a declarar? Alguna nota adicional"
     "mascotas": "texto_largo__1",
+    # Columna "Mascotas" (Si / No / vacio). Es el dato bueno: un desplegable
+    # cerrado en lugar de adivinar de la nota de texto libre.
+    "mascotas_col": "color_mm9s2pgw",
+    "licencia": "text_mm9r5m9j",
+    "tipo_licencia": "color_mm9rz3e",
 }
 
-# Columna "Pueblo" en los tableros de propietarios.
+# --- Licencia turistica ----------------------------------------------------
+# La columna "Tipo de licencia" de Monday es un desplegable cerrado con dos
+# valores, VUT y ATH. En Hostaway propertyLicenseType es texto libre, y de los
+# 6 listings que lo tienen puesto cuatro escriben la vivienda de uso turistico
+# en letra ('vivienda uso turistico', 'VIVIENDA DE USO TURISTICO'), uno el
+# extrahotelero y otro tiene una fecha metida por error. Se mandan en letra y
+# en una sola forma, que es lo unico que hace el campo utilizable para filtrar.
+TIPO_LICENCIA = {
+    "vut": "Vivienda de uso turístico",
+    "ath": "Apartamento turístico extrahotelero",
+}
+
+# Columnas de los tableros de propietarios. Los cuatro tableros a los que
+# apunta la relacion PROPIETARIO (2025, INTERESADOS 2025, 2026 y PROPIETARIOS
+# 2027) comparten el mismo juego de columnas, asi que estos dos ids valen para
+# los cuatro y se puede resolver por id de item sin saber de que tablero es.
 COL_PUEBLO_PROPIETARIO = "label__1"
+COL_DNI_PROPIETARIO = "texto_mkn1qvhq"
 
 # --- Mascotas --------------------------------------------------------------
 # Los apartamentos que admiten perro se filtran por la etiqueta 'pet', que hoy
 # llevan 151 de los 253 listings.
 ETIQUETA_MASCOTA = 74985
-MAX_MASCOTAS = 1   # los 20 listings que tienen el campo puesto valen todos 1
+MAX_MASCOTAS = 1   # regla de la casa: cuando admite mascota, siempre 1
+# El petFee del listing y airbnbPetFeeAmount valen 35 en los 156 y 157 listings
+# que los tienen, sin una sola excepcion: flat, por reserva, no obligatorio.
+TARIFA_MASCOTA = 35
 
-# En Monday no hay casilla de mascotas: el dato esta dentro de la columna de
-# texto libre "Se ha hablado de perro?...", rellena en 60 de las 118 fichas.
-# Las respuestas repiten unas pocas formas ("Perros si", "Mascotas no",
+# Esto es el RESPALDO. Desde el 06/12/2026 Monday tiene la columna "Mascotas"
+# (Si / No), que es la que manda; ver decidir_mascotas. Estos patrones solo se
+# usan cuando esa columna esta vacia, que hoy son 51 de las 276 fichas.
+#
+# Leen la columna de texto libre "Se ha hablado de perro?...", rellena en 90
+# fichas. Las respuestas repiten unas pocas formas ("Perros si", "Mascotas no",
 # "acepta mascota"), asi que se leen con patrones y lo que no encaje se deja sin
 # decidir en vez de suponer.
+#
+# OJO, fallo conocido y sin arreglar por decision de Diego: la lista del 'no'
+# cubre 'aceptar' y 'querer' pero NO 'admitir' ni 'permitir', y los patrones del
+# 'si' si los cubren y no estan anclados, asi que "No se admiten perros"
+# devuelve True. Hoy no afecta a ninguna ficha real (ninguna niega con esos dos
+# verbos) y la columna lo ha dejado en segundo plano. El arreglo seria sustituir
+# los dos primeros patrones del 'no' por uno solo:
+#   r"no\s+(?:se\s+)?(?:acept|admit|permit|quier)\w*[^.\n]{0,20}(?:perro|mascota|animal)"
 #
 # El 'no' manda sobre el 'si'. Una ficha real dice "NO ACEPTA PERROS PORQUE ES
 # ALERGICO" y contiene las dos palabras: equivocarse hacia el si significa
@@ -235,6 +270,25 @@ _MASCOTA_SI = [
     r"\bsi\b[^.\n]{0,20}(?:perro|mascota)",
     r"(?:permit\w*|admit\w*)[^.\n]{0,20}(?:perro|mascota)",
 ]
+
+
+def decidir_mascotas(ficha):
+    """(True / False / None, de donde sale) para la politica de mascotas.
+
+    Manda la columna "Mascotas" de Monday, que es un desplegable cerrado de dos
+    valores. Solo si esta vacia se recurre a interpretar la nota de texto libre,
+    que es una suposicion y se marca como tal en los avisos.
+
+    Reparto hoy en las 276 fichas: 143 'Si', 82 'No', 51 vacias. Antes de la
+    columna, la nota solo permitia decidir 45 de las 90 que la tienen escrita,
+    asi que la columna cubre mucho mas y sin interpretar nada.
+    """
+    col = normalizar(ficha.get("mascotas_col"))
+    if col == "si":        # normalizar quita el acento: 'Si' -> 'si'
+        return True, "columna"
+    if col == "no":
+        return False, "columna"
+    return acepta_mascotas(ficha.get("mascotas")), "nota"
 
 
 def _plano(texto):
@@ -271,43 +325,11 @@ def acepta_mascotas(texto):
 CONECTORES = {"de", "del", "la", "las", "el", "los", "y", "en"}
 
 # --- Recargos de canal -----------------------------------------------------
-# No son fijos para siempre: el de Airbnb paso de 1.16 a 1.17 a mitad de 2025
-# (1.16 hasta mayo, transicion en junio y julio, y 1.17 en los 56 listings
-# creados en 2026 sin una sola excepcion). Por eso no se dejan a fuego: se leen
-# de los listings dados de alta mas recientemente, y estos valores solo son el
-# respaldo si esa lectura no diera nada.
-MARKUPS_POR_DEFECTO = {
-    "airbnbOfficialListingMarkup": 1.17,
-    "homeawayApiMarkup": 1.15,
-    "bookingEngineMarkup": 1,
-    "marriottListingMarkup": 1,
-    "partnersListingMarkup": 1,
-}
-LISTINGS_PARA_MARKUPS = 30
-
-
-def markups(listings=None):
-    """Recargos de canal tomados de los listings mas nuevos.
-
-    Se coge el valor mas repetido entre los ultimos dados de alta, no el del
-    ultimo a secas: un solo listing puede ser una excepcion, como el Quinfer que
-    tiene el recargo de Vrbo a 1 porque las habitaciones de hotel no van a ese
-    canal.
-    """
-    if not listings:
-        return dict(MARKUPS_POR_DEFECTO)
-
-    recientes = sorted(
-        (l for l in listings if l.get("insertedOn")),
-        key=lambda l: l["insertedOn"], reverse=True,
-    )[:LISTINGS_PARA_MARKUPS]
-
-    resultado = dict(MARKUPS_POR_DEFECTO)
-    for campo in MARKUPS_POR_DEFECTO:
-        valores = [l.get(campo) for l in recientes if l.get(campo) is not None]
-        if valores:
-            resultado[campo] = max(set(valores), key=valores.count)
-    return resultado
+# Ya no se mandan en el alta, ver el comentario en construir_payload. Se deja
+# aqui el dato historico por si vuelven a ser escribibles: el recargo de Airbnb
+# paso de 1.16 a 1.17 a mitad de 2025 (1.16 hasta mayo, transicion en junio y
+# julio, y 1.17 en los 56 listings creados en 2026 sin una sola excepcion), asi
+# que nunca conviene dejarlo a fuego.
 
 
 def normalizar(texto):
@@ -315,6 +337,54 @@ def normalizar(texto):
     texto = unicodedata.normalize("NFD", texto or "")
     texto = texto.encode("ascii", "ignore").decode()
     return " ".join(re.sub(r"[^a-zA-Z0-9]+", " ", texto).lower().split())
+
+
+def normalizar_licencia(texto):
+    """Deja el numero de licencia en una sola forma, o None si no hay dato.
+
+    Los 156 numeros que hay hoy en Hostaway estan escritos de catorce maneras
+    distintas: 'G-105677', 'G101875', 'g-272233', 'G- 1342', 'G 101586',
+    'Licencia  G-105518', y hasta 'En tramite' y '2023CU'. Eso hace el campo
+    inservible para buscar o cruzar, asi que lo que entre por Monday se manda
+    siempre con la misma forma: 'G-' y los digitos.
+
+    Solo se toca el prefijo, las mayusculas y los espacios. Los digitos se
+    dejan EXACTOS, ceros delante incluidos: 'G-000204' no se convierte en
+    'G-204'. Es un identificador oficial y recortarlo lo cambia.
+
+    Tampoco se valida la longitud: la descripcion de la columna dice
+    'G-123456', pero de los 94 numeros puestos en Monday solo 68 tienen seis
+    digitos; hay de cuatro a siete. Un numero corto puede ser legitimo, y
+    rechazarlo seria perder el dato. Se avisa aparte.
+    """
+    texto = (texto or "").strip()
+    if not texto:
+        return None
+
+    limpio = re.sub(r"(?i)^licencia\s*", "", texto).strip()
+    limpio = re.sub(r"\s+", "", limpio)
+
+    m = re.fullmatch(r"(?i)G-?(\d+)", limpio)
+    if m:
+        return "G-" + m.group(1)
+
+    # Cualquier otra cosa ('En tramite', 'VT-132432-C', '2023CU') se devuelve
+    # como la escribieron: no sabemos reescribirla sin inventar.
+    return texto
+
+
+def normalizar_dni(texto):
+    """'12345678z', '12.345.678-Z' -> '12345678Z'. None si no hay.
+
+    De los 137 DNI que hay rellenos en los tableros de propietarios, 120 estan
+    limpios (ocho digitos y letra) y 14 traen puntos, espacios o guiones. Se
+    quitan los separadores y se pasa a mayusculas. No se valida la letra: hay
+    un CIF de empresa y un NIE entre ellos, y los dos son legitimos.
+    """
+    texto = (texto or "").strip()
+    if not texto:
+        return None
+    return re.sub(r"[\s.\-]", "", texto).upper()
 
 
 def a_entero(texto):
@@ -355,8 +425,9 @@ def localidad(pueblo=None, direccion=None, nombre=None):
     Hay dos vias, y no valen lo mismo:
 
       'propietario' es la etiqueta 'Pueblo' del propietario enlazado. Es un
-      desplegable cerrado y esta relleno en los 407 propietarios, asi que es
-      dato fiable.
+      desplegable cerrado y esta relleno en los 726 propietarios de los dos
+      tableros con items, o sea al 100%, asi que es dato fiable y es la via
+      que se usa casi siempre.
 
       'texto' es buscar el nombre de una localidad conocida dentro de la
       direccion o del nombre de la ficha. Es una suposicion: 'Villa Castillo'
@@ -418,7 +489,7 @@ def amenidades(ficha):
     return vistos
 
 
-def construir_payload(ficha, listings=None):
+def construir_payload(ficha):
     """Devuelve (payload para POST /v1/listings, lista de avisos).
 
     Los avisos son los campos que no se han podido rellenar con datos reales.
@@ -490,15 +561,21 @@ def construir_payload(ficha, listings=None):
         "contactPhone2": None,
         "contactEmail": "reservas@apartamentoscantabria.net",
         "contactAddress": "AVENIDA JUAN HORMAECHEA 58. 39195 ISLA (CANTABRIA)",
-        "airbnbPetFeeAmount": 35,
+        # airbnbPetFeeAmount ya no va aqui: se pone mas abajo segun lo que diga
+        # la columna de mascotas. Antes se mandaba 35 a todos los listings, lo
+        # que dejaba tarifa de mascota puesta en apartamentos que no la admiten.
         # Ajustes que son convencion de la cuenta: cada uno vale igual en 244 o
         # mas de los 253 listings. Antes se creaban sin ellos y habia que
         # ponerlos a mano listing por listing.
         "cancellationPolicyId": 254959,
         "airbnbCancellationPolicyId": 79387,
-        "bookingCancellationPolicyId": 79382,
-        "vrboCancellationPolicyId": 79371,
-        "marriottCancellationPolicyId": 79377,
+        # No se mandan bookingCancellationPolicyId (79382),
+        # vrboCancellationPolicyId (79371) ni marriottCancellationPolicyId
+        # (79377): el changelog de Hostaway del 05/10/2026 los declara de solo
+        # lectura y el alta los ignora. Hostaway ya los pone por su cuenta, y
+        # mandarlos con un valor que no convierta a su tipo devuelve un 403 que
+        # tumbaria el alta entera. Comprobado en los 8 ultimos listings: los
+        # traen puestos sin que los enviemos.
         "guestPerPersonPerNightTax": 0,
         "propertyRentTax": 0,
         "listingAmenities": [{"amenityId": i} for i in amenidades(ficha)],
@@ -539,6 +616,27 @@ def construir_payload(ficha, listings=None):
         avisos.append(
             "Contacto del propietario sin rellenar: la ficha no tiene enlazado "
             "su PROPIETARIO en Monday"
+        )
+
+    # DNI del propietario -> contactSurName.
+    #
+    # Esto es a proposito y no es un error: la API v1 no tiene taxId. Se
+    # comprobaron los 152 campos del listing (en /listings y en /listings/{id},
+    # identicos), los 138 de la reserva, listingSettings (None en los 251),
+    # /propertyOwners, /owners, /contacts, /listingOwners, /billingDetails,
+    # /taxes y /guestInvoicing (404 todos), y no existe en ninguna parte. El
+    # apellido del contacto es el hueco que queda, y no se pierde nada: lo
+    # tienen 8 de los 251 listings, porque el nombre completo va entero en
+    # contactName en los otros 243. Tampoco sale en los canales.
+    #
+    # Si algun dia Hostaway expone el taxId, esto es una linea: cambiar la
+    # clave y quitar este comentario.
+    if ficha.get("dni"):
+        payload["contactSurName"] = ficha["dni"]
+    elif propietario:
+        avisos.append(
+            "DNI del propietario sin rellenar en Monday: solo lo tienen 137 de "
+            "los 726 propietarios. Va en el apellido del contacto"
         )
 
     sitio, origen = localidad(ficha.get("pueblo"), direccion, nombre)
@@ -585,31 +683,105 @@ def construir_payload(ficha, listings=None):
         "y con ella las etiquetas correspondientes"
     )
 
-    # Mascotas. De las 60 fichas con la nota rellena se entienden 45; las otras
-    # 15 hablan de otras cosas o se contradicen ('No perros, pero si sale alguna
-    # reserva se hacen excepciones'), y esas se dejan para que las mire alguien.
-    admite = acepta_mascotas(ficha.get("mascotas"))
+    # Licencia turistica. Hostaway tiene cuatro campos escribibles, y de Monday
+    # salen dos: el numero (columna "Licencia turística") y el tipo VUT/ATH
+    # ("Tipo de licencia"). Las fechas no tienen columna, asi que se avisa.
+    licencia = normalizar_licencia(ficha.get("licencia"))
+    if licencia and not re.search(r"\d{3}", licencia):
+        # 'En tramite' y similares NO se mandan. Hostaway tiene hoy dos
+        # listings con 'En tramite' y uno con '2023CU' metidos en este campo, y
+        # es lo que lo vuelve inservible para cruzar o buscar. Mejor vacio y
+        # con aviso que ocupado con un texto que no es una licencia.
+        avisos.append(
+            "La ficha pone '{}' en la licencia, que no es un número: se deja "
+            "vacía en Hostaway y hay que ponerla a mano".format(licencia)
+        )
+        licencia = None
+
+    if licencia:
+        payload["propertyLicenseNumber"] = licencia
+
+        tipo = TIPO_LICENCIA.get(normalizar(ficha.get("tipo_licencia")))
+        if tipo:
+            payload["propertyLicenseType"] = tipo
+        else:
+            # Hoy el tipo esta puesto en 6 de las 276 fichas, los mismos 6 que
+            # lo tienen en Hostaway. Es el dato que mas falta, no el numero.
+            avisos.append(
+                "Tipo de licencia (VUT / ATH) sin marcar en la ficha: hay que "
+                "ponerlo a mano en Hostaway"
+            )
+
+        # propertyLicenseIssueDate lo tienen 129 de los 251 listings, en
+        # formato YYYY-MM-DD. propertyLicenseExpirationDate no lo tiene
+        # ninguno, asi que de la caducidad no se avisa: nadie la usa.
+        avisos.append(
+            "Fecha de emisión de la licencia: hay que ponerla a mano "
+            "(YYYY-MM-DD). No hay columna para ella en Monday"
+        )
+
+        if licencia != (ficha.get("licencia") or "").strip():
+            avisos.append(
+                "El número de licencia se ha normalizado a '{}' (en la ficha "
+                "estaba como '{}')".format(licencia, (ficha.get("licencia") or "").strip())
+            )
+        if not re.fullmatch(r"G-\d+", licencia):
+            avisos.append(
+                "El número de licencia '{}' no tiene la forma G-dígitos: "
+                "comprobarlo antes de darlo por bueno".format(licencia)
+            )
+    elif not (ficha.get("licencia") or "").strip():
+        # 182 de las 276 fichas no la tienen puesta. Si la ficha SI traia algo
+        # pero no era un numero, ya se ha avisado arriba y no se repite.
+        avisos.append(
+            "Licencia turística sin rellenar en la ficha: hay que poner número, "
+            "tipo y fecha de emisión a mano en Hostaway"
+        )
+
+    # Mascotas. En Hostaway son cinco cosas distintas y tienen que ir juntas o
+    # el listing queda incoherente: la etiqueta 'pet' (74985), el amenity 37
+    # 'Pets allowed', maxPetsAllowed, el petFee del listing y
+    # airbnbPetFeeAmount. De esas cinco, por API solo se pueden escribir
+    # maxPetsAllowed y airbnbPetFeeAmount: listingTags y listingFeeSetting se
+    # ignoran en el PUT (200 y no guardan), y listingAmenities se escribe pero
+    # REEMPLAZA la lista entera, asi que no se toca desde aqui. Lo que no se
+    # puede mandar se avisa.
+    admite, origen = decidir_mascotas(ficha)
     if admite:
         payload["listingTags"].append({"id": ETIQUETA_MASCOTA})
         payload["maxPetsAllowed"] = MAX_MASCOTAS
+        payload["airbnbPetFeeAmount"] = TARIFA_MASCOTA
         avisos.append(
-            "Admite mascotas según la ficha: puestas la etiqueta 'pet' y el "
-            "máximo de 1. Confirmar la tarifa de mascota (35 €)"
+            "Admite mascotas: puestos el máximo de 1 y la tarifa de Airbnb "
+            "({} €). Falta a mano el fee 'Mascota' del listing ({} €, flat, por "
+            "reserva, no obligatorio) y el amenity 'Pets allowed': la API no "
+            "deja escribir ninguno de los dos".format(TARIFA_MASCOTA, TARIFA_MASCOTA)
         )
     elif admite is False:
-        # La tarifa de Airbnb se manda a 35 en todos los listings, que es como
-        # estan los 152 que la tienen. Si la ficha dice que no hay perro, sobra.
+        # Sin tarifa en vez de 0: es como estan los 93 listings que no admiten.
         avisos.append(
-            "La ficha dice que NO admite mascotas: quitar la tarifa de mascota "
-            "de Airbnb (35 €), que se pone por defecto"
+            "No admite mascotas: no se manda tarifa ni máximo. Comprobar que no "
+            "le queda el amenity 'Pets allowed' ni el fee 'Mascota'"
         )
     else:
         avisos.append(
-            "Mascotas: la nota de la ficha no lo aclara. Si el propietario "
-            "acepta, poner la etiqueta 'pet', el máximo de mascotas y la tarifa"
+            "Mascotas sin confirmar: la columna 'Mascotas' de la ficha está "
+            "vacía y la nota no lo aclara. Si el propietario acepta, hay que "
+            "poner etiqueta, amenity, máximo, fee del listing y tarifa de Airbnb"
         )
 
-    payload.update(markups(listings))
+    if admite is not None and origen == "nota":
+        avisos.append(
+            "La política de mascotas se ha deducido de la nota de texto, no de "
+            "la columna 'Mascotas', que está vacía: verificarla"
+        )
+
+    # Los cinco markups de canal (airbnbOfficialListingMarkup,
+    # homeawayApiMarkup, bookingEngineMarkup, marriottListingMarkup,
+    # partnersListingMarkup) tampoco se mandan: misma entrada del changelog del
+    # 05/10/2026, el alta los ignora. Hostaway aplica 1.17 en Airbnb y 1.15 en
+    # Homeaway por su cuenta. Si alguno sale desviado, como I2034 La Coqueta con
+    # 1.15 en Airbnb, hay que corregirlo a mano en Hostaway.
 
     habitacion = HABITACION_BOOKINGCOM.get(payload["propertyTypeId"])
     if habitacion:
