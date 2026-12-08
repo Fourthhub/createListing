@@ -30,7 +30,7 @@ env:
 
 jobs:
   build-and-deploy:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # ubuntu-latest (26.04) ya no trae Python 3.9
     environment: dev
     steps:
     - name: 'Checkout GitHub Action'
