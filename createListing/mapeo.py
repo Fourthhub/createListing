@@ -161,6 +161,17 @@ GARAJE = {
     "no": [],
 }
 
+# Columna "Exterior" de Monday: desplegable con seleccion multiple.
+# El catalogo no tiene "Terrace". La terraza va al 45 "Balcony", que es lo que
+# ya se hace en la cuenta: de los 157 anuncios que hablan de terraza (y no de
+# balcon), 140 llevan el 45 y solo 2 el 67 "Deck patio uncovered". En Airbnb el
+# 45 sale como "Patio o balcon". Medido el 10/12/2026.
+EXTERIOR = {
+    "jardin": [72],                   # Garden or backyard
+    "terraza": [45],                  # Balcony
+    "balcon": [45],                   # Balcony
+}
+
 EQUIPAMIENTO_COCINA = {
     "horno": [59],                    # Oven
     "lavavajillas": [57],             # Dishwasher
@@ -194,6 +205,7 @@ COL = {
     "calefaccion": "boolean_mkqqxv3r",
     "garaje": "men__desplegable3__1",
     "cocina": "men__desplegable1__1",
+    "exterior": "dropdown_mm9xhwp6",   # Jardin / Terraza / Balcon, multiple
     "propietario": "board_relation_mkv3wjxp",
     # "Se ha hablado de perro? Cantidad a declarar? Alguna nota adicional"
     "mascotas": "texto_largo__1",
@@ -481,6 +493,7 @@ def amenidades(ficha):
         ids += AMENIDAD_COCINA + cocina
 
     ids += _amenidades_de_lista(ficha.get("garaje"), GARAJE)
+    ids += _amenidades_de_lista(ficha.get("exterior"), EXTERIOR)
 
     vistos = []
     for i in ids:
