@@ -151,14 +151,21 @@ AMENIDAD_ASCENSOR = [15]      # Elevator
 AMENIDAD_CALEFACCION = [18]   # Heating
 AMENIDAD_COCINA = [7]         # Kitchen
 
+# Columna "Garaje" de Monday (una sola opcion). Tabla acordada el 11/12/2026:
+#   Garaje privado   -> cubierto, solo para el huesped
+#   Privado exterior -> plaza propia al aire libre (entrada, parcela o campa)
+#   Comunitario      -> al aire libre en la urbanizacion, sin plaza asignada
+#   No               -> sin aparcamiento
+# Las tres ultimas claves son etiquetas antiguas, hoy desactivadas en Monday y
+# sin uso; se dejan por si alguna vuelve a aparecer.
 GARAJE = {
-    "privado": [111, 314],                          # Garage, Private parking
-    "plaza parking privada exterior": [314],        # Private parking
-    "comunitario": [111],                           # Garage
-    "parking comunitario": [111],
-    "campa": [39],                                  # Free parking
-    "parking en exterior": [39],
+    "garaje privado": [111, 314, 39],    # Garage, Private parking, Free parking
+    "privado exterior": [314, 39],       # Private parking, Free parking
+    "comunitario": [39],                 # Free parking
     "no": [],
+    "plaza parking privada exterior": [314, 39],
+    "campa": [314, 39],
+    "parking comunitario": [39],
 }
 
 # Columna "Exterior" de Monday: desplegable con seleccion multiple.
